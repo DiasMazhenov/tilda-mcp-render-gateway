@@ -1,5 +1,11 @@
 # Branch: feature/tilda-mcp-local
 
+## Автоустановка на новый MacBook
+
+Локальный установщик: [scripts/install-macos.mjs](scripts/install-macos.mjs). Инструкция: [docs/TILDA_MCP_LOCAL.md](docs/TILDA_MCP_LOCAL.md).
+
+Начни с режима --plan (проверка без изменений), затем --install. Требуются отдельный Secure MCP Tunnel, официальный tunnel-client и приватный файл API-ключа. Установщик не создаёт tunnel ID в OpenAI и не затрагивает Render.
+
 This branch contains the Mac-local variant. Do not deploy this branch to Render; the existing Render environment uses main. Use a separate private Secure MCP Tunnel and local credentials. The existing installation is not altered by checking out this branch.
 
 # Tilda MCP gateway · именованные подключения

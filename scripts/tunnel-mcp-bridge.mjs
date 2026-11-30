@@ -5,9 +5,13 @@ import {homedir} from 'node:os';
 import {authUtils} from '../src/auth.mjs';
 
 const dir=process.env.TILDA_LOCAL_DATA_DIR||join(homedir(),'Library','Application Support','TildaMCP Local','data');
-const socket=join(dir,'tilda-tunnel-bridge.sock');
+const socketName=process.env.TILDA_LOCAL_SOCKET_NAME||'tilda-tunnel-bridge.sock';
+if(!/^[a-zA-Z0-9_-]{1,30}\.sock$/.test(socketName))throw Error('Invalid Unix socket basename');
+const socket=join(dir,socketName);
 const origin=process.env.TILDA_LOCAL_PUBLIC_BASE_URL||'https://tilda-local.invalid';
-const upstream='http://127.0.0.1:18945/mcp/tilda';
+const localPort=Number(process.env.TILDA_LOCAL_PORT||18945);
+if(!Number.isInteger(localPort)||localPort<1024||localPort>65535)throw Error('Invalid TILDA_LOCAL_PORT');
+const upstream='http://127.0.0.1:'+localPort+'/mcp/tilda';
 const secretFile=join(dir,'oauth-signing-secret');
 const mode=(await stat(dir)).mode;
 if((mode&0o077)!==0)throw Error('Private data directory permissions invalid');
