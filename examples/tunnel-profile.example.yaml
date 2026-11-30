@@ -1,0 +1,19 @@
+# Template only; replace placeholders locally and never commit active profile.
+config_version: 1
+control_plane:
+  base_url: "https://api.openai.com"
+  tunnel_id: "REPLACE_WITH_OWN_TUNNEL_ID"
+  api_key: "file:/ABSOLUTE/PRIVATE/PATH/tunnel-runtime-api-key"
+health:
+  listen_addr: "127.0.0.1:18948"
+admin_ui:
+  open_browser: false
+log:
+  level: info
+  format: json
+mcp:
+  oauth_discovery: disabled
+  server_urls:
+    - channel: main
+      url: "http://127.0.0.1:18945/mcp/tilda"
+      unix_socket: "/ABSOLUTE/PRIVATE/PATH/tilda-tunnel-bridge.sock"

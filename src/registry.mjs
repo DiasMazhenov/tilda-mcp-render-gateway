@@ -78,7 +78,7 @@ export class TildaClient{
  return connection.rpc('tools/call',{name,arguments:args});
  }
 }
-export async function registryRpc(message,{store,client,origin}){
+export async function registryRpc(message,{store,client,origin,managementUrl=origin+'/settings'}){
  const id=message?.id??null;
  const reply=result=>({jsonrpc:'2.0',id,result});
  const error=(code,text)=>({jsonrpc:'2.0',id,error:{code,message:text}});
@@ -87,16 +87,16 @@ export async function registryRpc(message,{store,client,origin}){
  if(message.method==='initialize'){
  const supported=['2025-06-18','2025-11-25','2026-07-28'];
  const requested=message.params?.protocolVersion;
- return reply({protocolVersion:supported.includes(requested)?requested:protocol,capabilities:{tools:{}},serverInfo:{name:'tilda-named-gateway',version:'0.4.0'},instructions:'One plugin manages multiple named Tilda credentials. Use list_connections to resolve the project requested by the user. Every Tilda call requires its explicit connection_id; never assume a shared active project. Use list_tilda_tools for actual tool schemas. Saved keys can only be managed in the protected browser page '+origin+'/settings. Never request or output raw keys in chat.'});
+ return reply({protocolVersion:supported.includes(requested)?requested:protocol,capabilities:{tools:{}},serverInfo:{name:'tilda-named-gateway',version:'0.4.0'},instructions:'One plugin manages multiple named Tilda credentials. Use list_connections to resolve the project requested by the user. Every Tilda call requires its explicit connection_id; never assume a shared active project. Use list_tilda_tools for actual tool schemas. Saved keys can only be managed in the protected browser page '+managementUrl+'. Never request or output raw keys in chat.'});
  }
  if(message.method==='ping')return reply({});
  if(message.method==='tools/list')return reply({tools});
  if(message.method!=='tools/call')return error(-32601,'Method not found');
- if(!store)return reply(failure('Persistent connection storage is not configured. Open '+origin+'/settings.'));
+ if(!store)return reply(failure('Persistent connection storage is not configured. Open '+managementUrl+'.'));
  const name=message.params?.name,args=message.params?.arguments||{};
  if(!object(args))return reply(failure('Tool arguments must be an object'));
  if(name==='list_connections'){
- try{return reply(textResult({connections:await store.list(),management_url:origin+'/settings'}));}
+ try{return reply(textResult({connections:await store.list(),management_url:managementUrl}));}
  catch{return reply(failure('Connection storage is unavailable'));}
  }
  if(!['list_tilda_tools','call_tilda_tool'].includes(name))return error(-32602,'Unknown gateway tool');

@@ -1,0 +1,47 @@
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:net';
+import {request} from 'node:http';
+import {setDefaultResultOrder} from 'node:dns';
+setDefaultResultOrder('ipv4first');
+const origin='https://tilda-local.invalid';
+
+const dir=await mkdtemp(join(tmpdir(),'tilda-settings-local-test-'));
+const port=await new Promise((resolve,reject)=>{const s=createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
+const base='http://localhost:'+port;
+const browserOrigin='http://localhost:'+port;
+const app=spawn(process.execPath,['src/server.mjs'],{cwd:fileURLToPath(new URL('..',import.meta.url)),env:{...process.env,PORT:String(port),BIND_HOST:'127.0.0.1',PUBLIC_BASE_URL:origin,LOCAL_MANAGEMENT_ORIGIN:browserOrigin,ADMIN_PASSWORD:'SyntheticTestPassword-Only',OAUTH_SIGNING_SECRET:'b'.repeat(64),DATA_DIR:dir},stdio:'ignore'});
+test.after(async()=>{if(app.exitCode===null){app.kill();await new Promise(r=>app.once('exit',r));}await rm(dir,{recursive:true,force:true});});
+for(let i=0;i<100;i++){try{if((await fetch(base+'/healthz')).ok)break;}catch{}await new Promise(r=>setTimeout(r,50));}
+test('local settings login permits only localhost origin, does not alter any real connections',async()=>{
+ const get=(path,headers={})=>fetch(base+path,{headers:{host:'localhost:'+port,...headers},redirect:'manual'});
+ const page=await get('/settings');
+ assert.equal(page.status,200);
+ assert.match(page.headers.get('set-cookie')||'',/^__Host-tilda_login=.*; Secure; HttpOnly; SameSite=Lax;/);
+ const body=await page.text();
+ const csrf=body.match(/name="csrf" value="([^"]+)"/)?.[1];
+ assert.ok(csrf);
+ const cookie=page.headers.get('set-cookie').split(';')[0];
+ const login=(o,extra={})=>fetch(base+'/settings/login',{method:'POST',redirect:'manual',headers:{host:'localhost:'+port,'content-type':'application/x-www-form-urlencoded',cookie,origin:o,...extra},body:new URLSearchParams({csrf,password:'SyntheticTestPassword-Only'})});
+ assert.equal((await login('https://attacker.invalid')).status,403);
+ assert.equal((await login(browserOrigin,{cookie:'__Host-tilda_login=forged'})).status,403);
+ const success=await login(browserOrigin);
+ assert.equal(success.status,303);
+ const adminCookie=success.headers.get('set-cookie')?.split(';')[0];
+ assert.match(adminCookie||'',/^__Host-tilda_admin=/);
+ const authenticated=await get('/settings',{cookie:adminCookie});
+ assert.equal(authenticated.status,200);
+ const contents=await authenticated.text();
+ assert.match(contents,/Добавить подключение/);
+ assert.match(contents,/Пока нет сохранённых подключений/);
+ const foreignHostStatus=await new Promise((resolve,reject)=>{const q=request({hostname:'127.0.0.1',port,path:'/settings',headers:{Host:'attacker.invalid'}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});q.on('error',reject);q.end();});
+ assert.equal(foreignHostStatus,403);
+ const anonymousMutation=await fetch(base+'/settings/add',{method:'POST',headers:{host:'localhost:'+port,origin:browserOrigin,'content-type':'application/x-www-form-urlencoded'},body:'name=Nope&token=Nope',redirect:'manual'});
+ assert.equal(anonymousMutation.status,401);
+ console.log('SYNTHETIC_LOCAL_SETTINGS_AUTH_PASS; REAL_CREDENTIALS_UNTOUCHED');
+});

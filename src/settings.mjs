@@ -18,7 +18,8 @@ function redirect(res,location,setCookie){
 }
 const makeCookie=(name,value,age)=>name+'='+encodeURIComponent(value)+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+age;
 export async function handleSettings(req,res,ctx){
- const {url,store,auth,password,origin,readBody,params,fail,rateLimited}=ctx;
+ const {url,store,auth,origin,browserOrigin=origin,readBody,params,fail,rateLimited,changeOwnerPassword}=ctx;
+ const password=ctx.getPassword?ctx.getPassword():ctx.password;
  if(url.pathname==='/'&&req.method==='GET'){redirect(res,'/settings');return true;}
  if(!url.pathname.startsWith('/settings'))return false;
  const version=createHash('sha256').update(password).digest('hex');
@@ -28,7 +29,7 @@ export async function handleSettings(req,res,ctx){
  if(url.pathname==='/settings'&&req.method==='GET'){
  if(!authenticated){
  const csrf=auth.sign({typ:'settings-login',exp:now()+600,jti:auth.random()});
- page(res,'<p>Вход в управление подключениями.</p><section><form method="post" action="/settings/login">'+hidden('csrf',csrf)+'<label>Пароль владельца<input type="password" name="password" required minlength="10" autocomplete="current-password"></label><button>Войти</button></form></section>',makeCookie('__Host-tilda_login',csrf,600));
+ page(res,(url.searchParams.get('password_changed')==='1'?'<p class="note">Пароль изменён. Войди с новым паролем.</p>':'')+'<p>Вход в управление подключениями.</p><section><form method="post" action="/settings/login">'+hidden('csrf',csrf)+'<label>Пароль владельца<input type="password" name="password" required minlength="10" autocomplete="current-password"></label><button>Войти</button></form></section>',makeCookie('__Host-tilda_login',csrf,600));
  return true;
  }
  if(!store){
@@ -46,18 +47,19 @@ export async function handleSettings(req,res,ctx){
  body+='<section><h2>'+escape(row.name)+'</h2><small>ID: '+escape(row.id)+'</small><form method="post" action="/settings/update">'+fields+'<label>Название<input name="name" required maxlength="100" value="'+escape(row.name)+'"></label><label>Новый токен<input type="password" name="token" maxlength="4103" autocomplete="off" placeholder="Оставь пустым, чтобы сохранить текущий"></label><button>Сохранить изменения</button></form><form method="post" action="/settings/delete">'+fields+'<label><input type="checkbox" name="confirm_delete" value="yes" required style="display:inline;width:auto"> Подтверждаю удаление подключения</label><button class="danger">Удалить подключение</button></form></section>';
  }
  if(!rows.length)body+='<p>Пока нет сохранённых подключений.</p>';
+ if(changeOwnerPassword)body+='<section><h2>Сменить пароль владельца</h2><p>После сохранения все текущие сеансы управления будут завершены. Подключения Tilda останутся без изменений.</p><form method="post" action="/settings/change-password">'+csrf+'<label>Текущий пароль<input type="password" name="current_password" required autocomplete="current-password"></label><label>Новый пароль<input type="password" name="new_password" required minlength="10" maxlength="256" autocomplete="new-password"></label><label>Повтори новый пароль<input type="password" name="confirm_password" required minlength="10" maxlength="256" autocomplete="new-password"></label><button>Сменить пароль</button></form></section>';
  body+='<form method="post" action="/settings/logout">'+csrf+'<button>Выйти</button></form>';
  page(res,body);return true;
  }
  if(req.method!=='POST'){fail(res,404,'not_found','Not found');return true;}
- if(req.headers.origin!==origin){fail(res,403,'access_denied','Invalid origin');return true;}
+ if(req.headers.origin!==browserOrigin){fail(res,403,'access_denied','Invalid origin');return true;}
  if(url.pathname==='/settings/login'){
  if(rateLimited()){fail(res,429,'slow_down','Too many attempts');return true;}
  const body=params(await readBody(req,32768),req.headers['content-type']);
  let nonce;try{nonce=auth.verify(body.csrf);}catch{}
  if(nonce?.typ!=='settings-login'){fail(res,403,'access_denied','Login form expired. Open /settings again.');return true;}
  if(!auth.secureEqual(body.csrf||'',cookie(req,'__Host-tilda_login'))){fail(res,403,'access_denied','Login session cookie is missing or was replaced. Open /settings again in one tab.');return true;}
- if(!auth.secureEqual(body.password||'',password)){fail(res,403,'access_denied','Incorrect owner password. Use the current ADMIN_PASSWORD from Render.');return true;}
+ if(!auth.secureEqual(body.password||'',password)){fail(res,403,'access_denied',(browserOrigin!==origin?'Incorrect local owner password. Use the password saved on this Mac.':'Incorrect owner password. Use the current ADMIN_PASSWORD from Render.'));return true;}
  const value=auth.encrypt({typ:'admin',iss:origin,passwordVersion:version,csrf:auth.random(),exp:now()+28800});
  redirect(res,'/settings',makeCookie('__Host-tilda_admin',value,28800));return true;
  }
@@ -65,6 +67,15 @@ export async function handleSettings(req,res,ctx){
  const body=params(await readBody(req,32768),req.headers['content-type']);
  if(!auth.secureEqual(body.csrf||'',session.csrf)){fail(res,403,'access_denied','CSRF validation failed');return true;}
  if(url.pathname==='/settings/logout'){redirect(res,'/settings',makeCookie('__Host-tilda_admin','',0));return true;}
+ if(url.pathname==='/settings/change-password'){
+  if(!changeOwnerPassword){fail(res,404,'not_found','Not found');return true;}
+  if(rateLimited()){fail(res,429,'slow_down','Too many attempts');return true;}
+  if(typeof body.new_password!=='string'||body.new_password.length<10||body.new_password.length>256||body.new_password.trim()!==body.new_password||/REPLACE/i.test(body.new_password)||/[\0\r\n]/.test(body.new_password)){fail(res,400,'invalid_request','New password must be 10-256 characters without line breaks');return true;}
+  if(!auth.secureEqual(body.new_password,body.confirm_password||'')){fail(res,400,'invalid_request','New passwords do not match');return true;}
+  if(auth.secureEqual(body.current_password||'',body.new_password)){fail(res,400,'invalid_request','New password must differ from current password');return true;}
+  try{const changed=await changeOwnerPassword(body.current_password||'',body.new_password);if(!changed){fail(res,403,'access_denied','Incorrect current password');return true;}}catch{fail(res,503,'storage_unavailable','Password file could not be updated; password unchanged');return true;}
+  redirect(res,'/settings?password_changed=1',makeCookie('__Host-tilda_admin','',0));return true;
+ }
  if(!store){fail(res,503,'storage_unavailable','Configure persistent storage first');return true;}
  try{
  if(url.pathname==='/settings/add')await store.add(body.name,body.token);

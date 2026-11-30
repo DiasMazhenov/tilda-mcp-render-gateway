@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -8,7 +9,7 @@ import {createHash} from 'node:crypto';
 import {authUtils} from '../src/auth.mjs';
 const dir=await mkdtemp(join(tmpdir(),'tilda-settings-'));
 const origin='https://example.onrender.com',local='http://127.0.0.1:39833';
-const app=spawn(process.execPath,['src/server.mjs'],{cwd:new URL('..',import.meta.url).pathname,env:{...process.env,PORT:'39833',PUBLIC_BASE_URL:origin,ADMIN_PASSWORD:'TestPass10',OAUTH_SIGNING_SECRET:'a'.repeat(64),DATA_DIR:dir},stdio:'ignore'});
+const app=spawn(process.execPath,['src/server.mjs'],{cwd:fileURLToPath(new URL('..',import.meta.url)),env:{...process.env,PORT:'39833',PUBLIC_BASE_URL:origin,ADMIN_PASSWORD:'TestPass10',OAUTH_SIGNING_SECRET:'a'.repeat(64),DATA_DIR:dir},stdio:'ignore'});
 test.after(async()=>{app.kill();await new Promise(r=>app.once('exit',r));await rm(dir,{recursive:true,force:true});});
 for(let i=0;i<100;i++){try{if((await fetch(local+'/healthz')).ok)break;}catch{}await new Promise(r=>setTimeout(r,50));}
 const csrfFrom=html=>html.match(/name="csrf" value="([^"]+)"/)?.[1];

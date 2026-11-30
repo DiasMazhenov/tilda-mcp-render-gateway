@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test",
-    "test:browser": "node scripts/browser-oauth-check.mjs"
+    "test:browser": "node scripts/browser-oauth-check.mjs",
+    "test:local": "node --test test/local-import.test.mjs test/local-settings.test.mjs test/oauth.test.mjs test/password-change.test.mjs test/registry.test.mjs test/settings.test.mjs test/store.test.mjs"
   },
   "description": "Personal universal Tilda MCP gateway with encrypted named connections in Neon and protected settings",
   "dependencies": {

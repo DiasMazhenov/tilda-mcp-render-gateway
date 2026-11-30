@@ -1,17 +1,44 @@
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { open, rename, unlink, stat } from 'node:fs/promises';
+import { dirname, basename } from 'node:path';
 import { createStore } from './store.mjs';
 import { handleSettings } from './settings.mjs';
 import { TildaClient, registryRpc } from './registry.mjs';
 import { authUtils, isAllowedChatGptRedirect, limitFormSize } from './auth.mjs';
 
 const ORIGIN=(process.env.PUBLIC_BASE_URL||'').replace(/\/$/,'');
+const LOCAL_MANAGEMENT_ORIGIN=process.env.LOCAL_MANAGEMENT_ORIGIN||'';
+
+const MANAGEMENT_URL=(LOCAL_MANAGEMENT_ORIGIN||ORIGIN)+'/settings';
 const upstream='https://tilda.kz/api/mcp/';
 const port=Number(process.env.PORT||3000);
+if(LOCAL_MANAGEMENT_ORIGIN && (!/^http:\/\/localhost:[0-9]{1,5}$/.test(LOCAL_MANAGEMENT_ORIGIN) || new URL(LOCAL_MANAGEMENT_ORIGIN).port!==String(port)))throw Error('Unsupported local management origin');
 const now=()=>Math.floor(Date.now()/1000);
-const password=process.env.ADMIN_PASSWORD||'';
+let password=process.env.ADMIN_PASSWORD||'';
+const ownerPasswordFile=process.env.LOCAL_OWNER_PASSWORD_FILE||'';
+if(ownerPasswordFile && !LOCAL_MANAGEMENT_ORIGIN)throw Error('Local password changing requires local-only management');
+let passwordChangeQueue=Promise.resolve();
+async function changeOwnerPassword(oldPassword,newPassword){
+ if(!ownerPasswordFile)throw Error('Password changes are only supported on the local gateway');
+ const previous=passwordChangeQueue;
+ let release;passwordChangeQueue=new Promise(resolve=>release=resolve);
+ await previous;
+ let temp='';
+ try{
+  if(!auth.secureEqual(oldPassword,password))return false;
+  const info=await stat(ownerPasswordFile);
+  if(!info.isFile()||(info.mode&0o777)!==0o600)throw Error('Owner password file must be private (0600)');
+  temp=dirname(ownerPasswordFile)+'/'+basename(ownerPasswordFile)+'.tmp-'+randomBytes(12).toString('hex');
+  const handle=await open(temp,'wx',0o600);
+  try{await handle.writeFile(newPassword+'\n','utf8');await handle.sync();}finally{await handle.close();}
+  await rename(temp,ownerPasswordFile);temp='';
+  password=newPassword;
+  return true;
+ }finally{if(temp)await unlink(temp).catch(()=>{});release();}
+}
 if(!/^https:\/\/[^/?#]+$/.test(ORIGIN)) throw Error('PUBLIC_BASE_URL must be the HTTPS public origin');
 if(password.length<10 || /REPLACE/i.test(password)) throw Error('ADMIN_PASSWORD must be a unique secret of 10+ characters');
 const auth=authUtils(process.env.OAUTH_SIGNING_SECRET||'');
@@ -80,7 +107,8 @@ async function handle(req,res){
  try{
  const url=new URL(req.url||'/',ORIGIN);
  const path=url.pathname;
- if(await handleSettings(req,res,{url,store,auth,password,origin:ORIGIN,readBody,params,fail,rateLimited:adminRateLimited}))return;
+ if(LOCAL_MANAGEMENT_ORIGIN && (path==='/' || path.startsWith('/settings')) && (req.headers.host!==new URL(LOCAL_MANAGEMENT_ORIGIN).host||req.socket.remoteAddress!=='127.0.0.1'))return fail(res,403,'access_denied','Local management only');
+ if(await handleSettings(req,res,{url,store,auth,getPassword:()=>password,changeOwnerPassword:ownerPasswordFile?changeOwnerPassword:null,origin:ORIGIN,browserOrigin:LOCAL_MANAGEMENT_ORIGIN||ORIGIN,readBody,params,fail,rateLimited:adminRateLimited}))return;
  const resource=knownResource(ORIGIN+path.replace(/\/$/,''));
  const metadataResource=path.startsWith('/.well-known/oauth-protected-resource/') ? knownResource(ORIGIN+path.slice('/.well-known/oauth-protected-resource'.length)) : null;
  if(path==='/healthz' && req.method==='GET')return json(res,200,{ok:true,service:'tilda-mcp-gateway'});
@@ -166,7 +194,7 @@ async function handle(req,res){
    if(req.method==='DELETE'){res.writeHead(204);res.end();return;}
    if(req.method!=='POST')return text(res,405,'Use POST',{'allow':'POST, DELETE'});
    const message=JSON.parse(await readBody(req,2*1024*1024));
-   const result=await registryRpc(message,{store,client:tildaClient,origin:ORIGIN});
+   const result=await registryRpc(message,{store,client:tildaClient,origin:ORIGIN,managementUrl:MANAGEMENT_URL});
    if(result===null){res.writeHead(202);res.end();return;}
    return json(res,200,result);
   }
@@ -197,4 +225,4 @@ async function handle(req,res){
 const server=createServer(handle);
 server.headersTimeout=30000;
 server.requestTimeout=130000;
-server.listen(port,'0.0.0.0',()=>console.log(`Tilda MCP gateway listening on ${port}`));
+server.listen(port,process.env.BIND_HOST || '0.0.0.0',()=>console.log(`Tilda MCP gateway listening on ${port}`));

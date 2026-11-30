@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -10,7 +11,7 @@ const pwd='TestPass10';
 const key='a'.repeat(64);
 const callback='https://chatgpt.com/connector_platform_oauth_redirect';
 const app=spawn(process.execPath,['--import','./test-support/upstream.mjs','src/server.mjs'],{
- cwd:new URL('..',import.meta.url).pathname,
+ cwd:fileURLToPath(new URL('..',import.meta.url)),
  env:{...process.env,PORT:'39831',PUBLIC_BASE_URL:base,ADMIN_PASSWORD:pwd,OAUTH_SIGNING_SECRET:key},
  stdio:['ignore','pipe','pipe']
 });

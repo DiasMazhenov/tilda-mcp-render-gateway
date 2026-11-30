@@ -8,3 +8,18 @@ data/
 *.sqlite-*
 .env.*
 !.env.example
+
+# Local-only credentials and runtime
+.tunnel-runtime/
+*.p12
+*.pfx
+*.pem
+*.key
+*runtime-api-key*
+*oauth-signing-secret*
+*admin-password*
+tilda-local.yaml
+*.sock
+*.db
+*.db-*
+.private/
